@@ -1,12 +1,13 @@
-from datetime import timedelta
+from datetime import datetime, timedelta
 from unittest.mock import Mock, patch
 
 import pytest
 from goodwe import InverterError, OperationMode
 from requests.exceptions import RequestException
 
-from source.energy_classes import StateOfCharge
+from source.energy_classes import EnergyRate, StateOfCharge
 from source.inverter_charge_controller import InverterChargeController
+from source.tibber_api_handler import TibberAPIHandler
 
 
 @pytest.fixture
@@ -73,6 +74,23 @@ def test_start_reraises_unexpected_exceptions_instead_of_calling_sys_exit(contro
         InverterChargeController.start(controller_stub)
 
     controller_stub.log.critical.assert_called_once()
+
+
+def test_recheck_finds_the_valley_after_the_minimum_to_recheck_instead_of_skipping_it(controller_stub):
+    prices = [50, 51, 51, 48, 46]  # the prices fall from now on...
+    prices += [44]  # ...to the minimum to re-check (last rate of today)...
+    prices += [42, 40, 41]  # ...and further into the valley of tomorrow, which was unknown before the re-check
+    prices += [46, 50]  # first maximum
+    prices += [47]  # a smaller valley, the one that was wrongly chosen before
+    prices += [55, 60, 58]  # second maximum
+    rates = [EnergyRate(price, datetime(2025, 1, 1) + timedelta(hours=index)) for index, price in enumerate(prices)]
+    controller_stub.tibber_api_handler = TibberAPIHandler()
+    controller_stub.tibber_api_handler.get_upcoming_energy_rates = Mock(return_value=rates)
+    controller_stub.next_price_minimum = rates[prices.index(44)]
+
+    next_price_minimum = InverterChargeController._recheck_next_price_minimum(controller_stub)
+
+    assert next_price_minimum == rates[prices.index(40)]
 
 
 @pytest.fixture

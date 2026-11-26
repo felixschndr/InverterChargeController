@@ -102,11 +102,11 @@ class InverterChargeController(LoggerMixin):
                     # This without the _if_ before being true does happen when we fetched the prices and the ones for
                     # tomorrow were unavailable, however, we also needed to charge, and now it is past
                     # TIME_OF_RECHECKING_A_PRICE_MINIMUM
-                    self.next_price_minimum = self.retry(self.tibber_api_handler.get_next_price_minimum)
+                    self.next_price_minimum = self.retry(self._recheck_next_price_minimum)
 
                 time_before_next_price_minimum = self.next_price_minimum.timestamp - TimeHandler.get_random_duration()
                 self.log.info(
-                    f"The next price minimum is {self.next_price_minimum.timestamp} --> Waiting until {time_before_next_price_minimum} to fetch the solar forecast..."
+                    f"The next price minimum is {self.next_price_minimum.timestamp} --> Waiting until {time_before_next_price_minimum} to fetch the solar forecast just before the price minimum..."
                 )
 
                 pause.until(time_before_next_price_minimum)
@@ -769,6 +769,24 @@ class InverterChargeController(LoggerMixin):
         )
         self._set_cache_key(cache_key, next_price_minimum)
         return next_price_minimum
+
+    def _recheck_next_price_minimum(self) -> EnergyRate:
+        """
+        Re-determines the next price minimum once the energy rates of tomorrow are available.
+
+        The price minimum to re-check has not been reached yet, so the rates up to the first maximum are not the valley
+        of the current minimum (as they are in a normal iteration) but the valley that is being looked for. Hence, the
+        search starts at the price minimum to re-check and returns the minimum before the first maximum.
+        Without this, e.g. a re-check at 15:00 skipped the whole night valley and returned the next day's noon.
+        """
+        upcoming_energy_rates = [
+            energy_rate
+            for energy_rate in self.tibber_api_handler.get_upcoming_energy_rates()
+            if energy_rate.timestamp >= self.next_price_minimum.timestamp
+        ]
+        return self.tibber_api_handler.get_next_price_minimum(
+            first_iteration=True, upcoming_energy_rates=upcoming_energy_rates
+        )
 
     def _get_average_power_consumption_per_time_of_day(self) -> dict[time, Power]:
         cache_key = "average_power_consumption_per_time_of_day"
